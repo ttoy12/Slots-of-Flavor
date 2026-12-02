@@ -18,6 +18,7 @@ import Cookies from 'js-cookie';
 import { auth, db } from './firebaseConfig';
 import { addUser, deleteUserData } from './firestore';
 import { clearLastPick } from '@/lib/lastPick';
+import { clearSavedSearch } from '@/lib/savedSearch';
 
 // The proxy only checks that this cookie exists to skip the welcome page;
 // real access control is Firebase Auth plus Firestore rules.
@@ -91,6 +92,7 @@ export const deleteAccount = async (user: User, password?: string) => {
     }
     await deleteUserData(user.uid);
     clearLastPick(user.uid);
+    clearSavedSearch(user.uid);
     await deleteUser(user);
     Cookies.remove('user');
 };

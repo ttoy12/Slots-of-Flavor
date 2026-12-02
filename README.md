@@ -14,7 +14,8 @@ Slots of Flavor picks a random restaurant for you. Tell it where you are, what y
 
 ## Features
 
-- **Slot-machine picks.** The reel spins through real nearby restaurants before landing on your pick. "Spin again" re-rolls from the same results without using another search.
+- **Slot-machine picks.** The reel spins through real nearby restaurants before landing on your pick. "Spin again" re-rolls from the same results without using another search, showing every place once before any repeats.
+- **Picks up where you left off.** Filters are remembered, and the last search's results survive a reload or a trip to My spots for up to an hour (see `lib/savedSearch.ts`).
 - **Filters.** Location (city autocomplete or your current location), craving, distance (1–25 miles) and price ($–$$$$). Only places open right now are shown.
 - **Like or dislike.** Liked places are saved to My spots. Disliked places never come up in your spins again (you can move them back any time).
 - **Spin my liked spots.** Spin the reel through places you've already liked. It reads from your saved list, so it doesn't call Google or use a search.

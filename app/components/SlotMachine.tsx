@@ -7,13 +7,16 @@ import { auth } from '../firebase/firebaseConfig';
 import { addLikedPlace, addDislikedPlace, removedLikedPlace, removedDislikedPlace, formatAddress, Business } from '@/app/firebase/firestore';
 import { cn } from '@/lib/utils';
 import type { SearchError } from '@/lib/searchLimit';
-import { Button, buttonClasses, Card } from './ui';
+import useSaveStatus from '../hooks/useSaveStatus';
+import { Alert, Button, buttonClasses, Card } from './ui';
 
 export interface Spin {
     id: number;
     business: Business;
     // Names the reel scrolls through; the last one is `business.name`.
     strip: string[];
+    // Shown without rolling the reel (restored after a reload).
+    settled?: boolean;
 }
 
 export type MachineStatus = 'idle' | 'loading' | 'error' | 'empty' | 'result';
@@ -94,21 +97,20 @@ function Lights() {
     );
 }
 
-function ResultDetails({ business, likedPlaces, onDisliked, demo, openNow }: {
+function ResultDetails({ business, likedPlaces, dislikedPlaces, save, demo, openNow }: {
     business: Business;
     openNow: boolean;
     likedPlaces: Business[];
-    onDisliked: (business: Business) => void;
+    dislikedPlaces: Business[];
+    save: (name: string, action: () => Promise<void>) => void;
     demo?: boolean;
 }) {
     const [user] = useAuthState(auth);
     // This component is keyed by business id, so these reset on each spin.
-    // `liked` falls back to the saved likes until the user toggles it.
-    const [likedOverride, setLiked] = useState<boolean | null>(null);
-    const [disliked, setDisliked] = useState<boolean>(false);
     const [imageFailed, setImageFailed] = useState(false);
     const [copied, setCopied] = useState(false);
-    const liked = likedOverride ?? likedPlaces.some((place) => place.id === business.id);
+    const liked = likedPlaces.some((place) => place.id === business.id);
+    const disliked = dislikedPlaces.some((place) => place.id === business.id);
 
     const handleShare = async () => {
         if (navigator.share) {
@@ -124,33 +126,14 @@ function ResultDetails({ business, likedPlaces, onDisliked, demo, openNow }: {
         }
     };
 
-    const handleLiked = async () => {
+    const handleLiked = () => {
         if (!user) return;
-        if (liked) {
-            await removedLikedPlace(user.uid, business);
-        } else {
-            if (disliked) {
-                await removedDislikedPlace(user.uid, business);
-                setDisliked(false);
-            }
-            await addLikedPlace(user.uid, business);
-        }
-        setLiked(!liked);
+        save(business.name, () => (liked ? removedLikedPlace : addLikedPlace)(user.uid, business));
     };
 
-    const handleDislike = async () => {
+    const handleDislike = () => {
         if (!user) return;
-        if (disliked) {
-            await removedDislikedPlace(user.uid, business);
-        } else {
-            if (liked) {
-                await removedLikedPlace(user.uid, business);
-                setLiked(false);
-            }
-            await addDislikedPlace(user.uid, business);
-            onDisliked(business);
-        }
-        setDisliked((prev) => !prev);
+        save(business.name, () => (disliked ? removedDislikedPlace : addDislikedPlace)(user.uid, business));
     };
 
     return (
@@ -262,24 +245,26 @@ const ERROR_ICONS: Partial<Record<SearchError['code'], LucideIcon>> = {
     UNAUTHENTICATED: LogIn,
 };
 
-export default function SlotMachine({ status, error, spin, likedPlaces, poolSize, canSpinAgain, onSpinAgain, onRetry, onDisliked, demo, source = 'search' }: {
+export default function SlotMachine({ status, error, spin, likedPlaces, dislikedPlaces, poolSize, canSpinAgain, onSpinAgain, onRetry, demo, source = 'search' }: {
     status: MachineStatus;
     error?: SearchError | null;
     spin: Spin | null;
     likedPlaces: Business[];
+    dislikedPlaces: Business[];
     poolSize: number;
     canSpinAgain: boolean;
     onSpinAgain: () => void;
     // Omitted when the caller shows its own retry button (the mobile sheet's bottom bar).
     onRetry?: () => void;
-    onDisliked: (business: Business) => void;
     // The welcome page's sample spin: no saving, sharing or outbound links.
     demo?: boolean;
     source?: SpinSource;
 }) {
     const fromLiked = source === 'liked';
     const [landedId, setLandedId] = useState<number | null>(null);
-    const landed = spin !== null && landedId === spin.id;
+    const landed = spin !== null && (!!spin.settled || landedId === spin.id);
+    // Lives here rather than in ResultDetails so a failed save still shows after the next spin.
+    const { message: saveMessage, save } = useSaveStatus();
 
     return (
         <Card className="overflow-hidden">
@@ -309,7 +294,8 @@ export default function SlotMachine({ status, error, spin, likedPlaces, poolSize
 
             {status === 'result' && spin && landed ? (
                 <>
-                    <ResultDetails key={spin.business.id} business={spin.business} likedPlaces={likedPlaces} onDisliked={onDisliked} demo={demo} openNow={!fromLiked} />
+                    <ResultDetails key={spin.business.id} business={spin.business} likedPlaces={likedPlaces} dislikedPlaces={dislikedPlaces} save={save} demo={demo} openNow={!fromLiked} />
+                    {saveMessage && <div className="px-5 pb-5 sm:px-6"><Alert>{saveMessage}</Alert></div>}
                     <div className="flex flex-col items-center gap-2 border-t border-border px-5 py-4 sm:flex-row sm:justify-between sm:px-6">
                         <p className="text-xs text-muted-foreground">{demo ? 'Sample restaurants for the demo' : 'Restaurant data from Google Maps'}</p>
                         {canSpinAgain && (

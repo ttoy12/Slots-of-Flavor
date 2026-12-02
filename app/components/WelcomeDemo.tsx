@@ -89,10 +89,10 @@ export default function WelcomeDemo() {
                 status={status}
                 spin={spin}
                 likedPlaces={[]}
+                dislikedPlaces={[]}
                 poolSize={pool.length}
                 canSpinAgain={status === 'result' && pool.length > 1}
                 onSpinAgain={spinAgain}
-                onDisliked={() => {}}
             />
         </div>
     );

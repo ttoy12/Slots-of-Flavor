@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Check, ThumbsDown, ThumbsUp, UtensilsCrossed, X } from 'lucide-react';
-import { addDislikedPlace, addLikedPlace, addVisitedPlace, removedDislikedPlace, removedLikedPlace } from '../firebase/firestore';
+import { addDislikedPlace, addLikedPlace, addVisitedPlace } from '../firebase/firestore';
 import { clearLastPick, describePickDay, readDuePick } from '@/lib/lastPick';
 import { Alert, Button, Card } from './ui';
 
@@ -47,10 +47,8 @@ export default function VisitPrompt({ userID }: { userID: string }) {
 
     const rate = (liked: boolean) => save(async () => {
         if (liked) {
-            await removedDislikedPlace(userID, business);
             await addLikedPlace(userID, business);
         } else {
-            await removedLikedPlace(userID, business);
             await addDislikedPlace(userID, business);
         }
     }, 'done');

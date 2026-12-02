@@ -1,11 +1,12 @@
 "use client";
 import { useState } from 'react';
 import Link from 'next/link';
-import { CalendarCheck, Dices, MapPin, Navigation, Star, ThumbsDown, ThumbsUp, Trash2, UserPlus, UtensilsCrossed } from 'lucide-react';
+import { CalendarCheck, Dices, MapPin, Navigation, Star, ThumbsDown, ThumbsUp, Trash2, UserPlus, UtensilsCrossed, WifiOff } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import AuthWrapper from '../components/AuthWrapper';
 import DeleteAccount from '../components/DeleteAccount';
-import { buttonClasses, Card, Spinner } from '../components/ui';
+import { Alert, Button, buttonClasses, Card, Spinner } from '../components/ui';
+import useSaveStatus from '../hooks/useSaveStatus';
 import useFetchLikedAndDislikedPlaces from '../hooks/useFetchLikedAndDislikedPlaces';
 import { addDislikedPlace, addLikedPlace, Business, formatAddress, removedDislikedPlace, removedLikedPlace, removedVisitedPlace } from '../firebase/firestore';
 import { cn } from '@/lib/utils';
@@ -15,35 +16,21 @@ type Tab = 'liked' | 'visited' | 'disliked';
 
 const REMOVE = { liked: removedLikedPlace, visited: removedVisitedPlace, disliked: removedDislikedPlace };
 
-function PlaceCard({ place, tab, userID, onUpdate }: { place: Business; tab: Tab; userID: string; onUpdate: () => void }) {
-    const [busy, setBusy] = useState(false);
+function PlaceCard({ place, tab, userID, save }: {
+    place: Business;
+    tab: Tab;
+    userID: string;
+    save: (name: string, action: () => Promise<void>) => void;
+}) {
     const [imageFailed, setImageFailed] = useState(false);
 
-    const act = async (action: () => Promise<void>) => {
-        setBusy(true);
-        try {
-            await action();
-            onUpdate();
-        } finally {
-            setBusy(false);
-        }
-    };
+    const remove = () => save(place.name, () => REMOVE[tab](userID, place));
+    const move = () => save(place.name, () => (tab === 'liked' ? addDislikedPlace : addLikedPlace)(userID, place));
 
-    const remove = () => act(() => REMOVE[tab](userID, place));
-    const move = () => act(async () => {
-        if (tab === 'liked') {
-            await addDislikedPlace(userID, place);
-            await removedLikedPlace(userID, place);
-        } else {
-            await addLikedPlace(userID, place);
-            await removedDislikedPlace(userID, place);
-        }
-    });
-
-    const iconButton = 'flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50';
+    const iconButton = 'flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground';
 
     return (
-        <Card className={cn('flex flex-col overflow-hidden shadow-lg transition-opacity', busy && 'opacity-60')}>
+        <Card className="flex flex-col overflow-hidden shadow-lg">
             <div className="relative aspect-16/10 overflow-hidden bg-secondary">
                 {place.image_url && !imageFailed ? (
                     // eslint-disable-next-line @next/next/no-img-element -- served via our signed photo redirect
@@ -81,12 +68,12 @@ function PlaceCard({ place, tab, userID, onUpdate }: { place: Business; tab: Tab
                         <Navigation className="h-4 w-4" aria-hidden /> Open
                     </a>
                     {tab !== 'visited' && (
-                        <button onClick={move} disabled={busy} className={iconButton}
+                        <button onClick={move} className={iconButton}
                             title={tab === 'liked' ? 'Move to Disliked' : 'Move to Liked'} aria-label={tab === 'liked' ? 'Move to Disliked' : 'Move to Liked'}>
                             {tab === 'liked' ? <ThumbsDown className="h-4 w-4" /> : <ThumbsUp className="h-4 w-4" />}
                         </button>
                     )}
-                    <button onClick={remove} disabled={busy} className={cn(iconButton, 'hover:text-destructive')} title="Remove" aria-label="Remove">
+                    <button onClick={remove} className={cn(iconButton, 'hover:text-destructive')} title="Remove" aria-label="Remove">
                         <Trash2 className="h-4 w-4" />
                     </button>
                 </div>
@@ -115,7 +102,8 @@ function GuestSignUpPrompt() {
 function MyPlaces({ user }: { user: User }) {
     const userID = user.uid;
     const [tab, setTab] = useState<Tab>('liked');
-    const { likedPlaces, dislikedPlaces, visitedPlaces, loading, handleUpdate } = useFetchLikedAndDislikedPlaces(userID);
+    const { likedPlaces, dislikedPlaces, visitedPlaces, loaded, failed, retry } = useFetchLikedAndDislikedPlaces(userID);
+    const { message: saveMessage, save } = useSaveStatus();
     const places = { liked: likedPlaces, visited: visitedPlaces, disliked: dislikedPlaces }[tab];
 
     const tabs: { id: Tab; label: string; count: number }[] = [
@@ -156,7 +144,16 @@ function MyPlaces({ user }: { user: User }) {
                 </p>
             )}
 
-            {loading ? (
+            {saveMessage && <div className="mb-5 rounded-xl bg-card"><Alert>{saveMessage}</Alert></div>}
+
+            {failed ? (
+                <Card className="mx-auto max-w-md p-8 text-center" role="alert">
+                    <WifiOff className="mx-auto h-10 w-10 text-muted-foreground" aria-hidden />
+                    <h2 className="mt-4 text-xl font-bold">Couldn&rsquo;t load your spots</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">Check your connection and try again.</p>
+                    <Button className="mt-6" onClick={retry}>Try again</Button>
+                </Card>
+            ) : !loaded ? (
                 <div className="flex justify-center py-20"><Spinner className="h-8 w-8" /></div>
             ) : places.length === 0 ? (
                 <Card className="mx-auto max-w-md p-8 text-center">
@@ -176,12 +173,12 @@ function MyPlaces({ user }: { user: User }) {
             ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {places.map((place) => (
-                        <PlaceCard key={place.id} place={place} tab={tab} userID={userID} onUpdate={handleUpdate} />
+                        <PlaceCard key={place.id} place={place} tab={tab} userID={userID} save={save} />
                     ))}
                 </div>
             )}
 
-            {!loading && (user.isAnonymous
+            {loaded && (user.isAnonymous
                 ? <GuestSignUpPrompt />
                 : <DeleteAccount user={user} likedCount={likedPlaces.length} dislikedCount={dislikedPlaces.length} visitedCount={visitedPlaces.length} />)}
         </>
