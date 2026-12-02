@@ -7,6 +7,7 @@ import Cookies from "js-cookie";
 import { LogOut } from "lucide-react";
 import { auth } from "../firebase/firebaseConfig";
 import { cn } from "@/lib/utils";
+import { clearSavedSearch } from "@/lib/savedSearch";
 import { buttonClasses } from "./ui";
 import { Logo } from "./Brand";
 
@@ -38,7 +39,9 @@ export default function SiteHeader({ email, isGuest }: { email?: string | null; 
 
     const handleLogout = async () => {
         try {
+            const userID = auth.currentUser?.uid;
             await signOut(auth);
+            if (userID) clearSavedSearch(userID);
             Cookies.remove("user");
             router.push("/sign-in");
         } catch (error) {

@@ -1,4 +1,4 @@
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, getDocsFromServer, onSnapshot, orderBy, query, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { searchesRemaining, usageDayKey } from '@/lib/searchLimit';
 
@@ -35,14 +35,14 @@ export const addUser = async (userID: string, email: string) => {
 
 // Each saved place is its own doc at users/{uid}/{list}/{placeId}, so adds and
 // removes only need the place id and never depend on the stored copy matching.
-type PlaceList = 'liked' | 'disliked' | 'visited';
+export type PlaceList = 'liked' | 'disliked' | 'visited';
 
 const placeRef = (userID: string, list: PlaceList, placeID: string) =>
     doc(db, 'users', userID, list, placeID);
 
 // Users created before subcollections kept `liked`/`disliked` arrays on their
 // user doc. Copy those into the subcollections once, then drop the arrays.
-const migrateLegacyArrays = async (userID: string) => {
+export const migrateLegacyArrays = async (userID: string) => {
     const userRef = doc(db, 'users', userID);
     const userDoc = await getDoc(userRef);
     const data = userDoc.data();
@@ -60,15 +60,39 @@ const migrateLegacyArrays = async (userID: string) => {
     await batch.commit();
 };
 
+const placesQuery = (userID: string, list: PlaceList) =>
+    query(collection(db, 'users', userID, list), orderBy('savedAt', 'desc'));
+
+// Reads from the server: offline, a cached read would look like an empty list
+// instead of failing.
 const getPlaces = async (userID: string, list: PlaceList): Promise<Business[]> => {
     await migrateLegacyArrays(userID);
-    const snapshot = await getDocs(query(collection(db, 'users', userID, list), orderBy('savedAt', 'desc')));
+    const snapshot = await getDocsFromServer(placesQuery(userID, list));
     return snapshot.docs.map((d) => {
         // savedAt is a Firestore Timestamp; keep it out of the plain Business object.
         const { savedAt: _savedAt, ...business } = d.data();
         return { ...business, id: d.id } as Business;
     });
 };
+
+// Calls `onChange` with the list now and after every change, including local
+// writes the server hasn't confirmed yet (undone if it rejects them).
+// Visited places keep when the visit was logged as `visitedAt` (ms).
+export const watchPlaces = (
+    userID: string,
+    list: PlaceList,
+    onChange: (places: Business[], fromServer: boolean) => void,
+    onError: (error: Error) => void,
+) =>
+    // Metadata changes matter: an empty list confirmed by the server is otherwise silent.
+    onSnapshot(placesQuery(userID, list), { includeMetadataChanges: true }, (snapshot) => {
+        const places = snapshot.docs.map((d) => {
+            const { savedAt, ...business } = d.data({ serverTimestamps: 'estimate' }) as Business;
+            const place: Business = { ...business, id: d.id };
+            return list === 'visited' ? { ...place, visitedAt: savedAt?.toMillis?.() ?? null } : place;
+        });
+        onChange(places, !snapshot.metadata.fromCache);
+    }, onError);
 
 const savePlace = async (userID: string, list: PlaceList, business: Business) => {
     await setDoc(placeRef(userID, list, business.id), { ...business, savedAt: serverTimestamp() });
@@ -80,8 +104,18 @@ const removePlace = async (userID: string, list: PlaceList, business: Business) 
 
 export const getLikedPlaces = (userID: string) => getPlaces(userID, 'liked');
 export const getDislikedPlaces = (userID: string) => getPlaces(userID, 'disliked');
-export const addLikedPlace = (userID: string, business: Business) => savePlace(userID, 'liked', business);
-export const addDislikedPlace = (userID: string, business: Business) => savePlace(userID, 'disliked', business);
+
+// Liking and disliking are opposites, so each moves the place in one write that
+// can't be left half done.
+const movePlace = async (userID: string, business: Business, from: PlaceList, to: PlaceList) => {
+    const batch = writeBatch(db);
+    batch.set(placeRef(userID, to, business.id), { ...business, savedAt: serverTimestamp() });
+    batch.delete(placeRef(userID, from, business.id));
+    await batch.commit();
+};
+
+export const addLikedPlace = (userID: string, business: Business) => movePlace(userID, business, 'disliked', 'liked');
+export const addDislikedPlace = (userID: string, business: Business) => movePlace(userID, business, 'liked', 'disliked');
 export const removedLikedPlace = (userID: string, business: Business) => removePlace(userID, 'liked', business);
 export const removedDislikedPlace = (userID: string, business: Business) => removePlace(userID, 'disliked', business);
 
@@ -89,15 +123,6 @@ export const removedDislikedPlace = (userID: string, business: Business) => remo
 // place, so going again just moves it to the top with the new date.
 export const addVisitedPlace = (userID: string, business: Business) => savePlace(userID, 'visited', business);
 export const removedVisitedPlace = (userID: string, business: Business) => removePlace(userID, 'visited', business);
-
-// Like getPlaces, but keeps when the visit was logged as `visitedAt` (ms).
-export const getVisitedPlaces = async (userID: string): Promise<Business[]> => {
-    const snapshot = await getDocs(query(collection(db, 'users', userID, 'visited'), orderBy('savedAt', 'desc')));
-    return snapshot.docs.map((d) => {
-        const { savedAt, ...business } = d.data() as Business;
-        return { ...business, id: d.id, visitedAt: savedAt?.toMillis?.() ?? null };
-    });
-};
 
 // Searches left today from the counters at usage/{day} and
 // usage/{day}/users/{uid}, or null if they can't be read. The server enforces

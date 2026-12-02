@@ -53,7 +53,10 @@ export default function Privacy() {
                         email address so the app remembers you&rsquo;re signed in. It expires after 7 days or when you sign
                         out. Firebase also keeps your sign-in session in your browser&rsquo;s storage. Your most recent
                         spin is kept in your browser&rsquo;s storage for up to 14 days so the app can ask whether you went;
-                        it isn&rsquo;t sent to us unless you answer yes.
+                        it isn&rsquo;t sent to us unless you answer yes. Your last search filters (including a city, but
+                        never your coordinates) are kept in your browser until you sign out, and your latest search
+                        results are kept in the open tab so a reload doesn&rsquo;t lose them; results over an hour old
+                        aren&rsquo;t shown again.
                     </li>
                 </List>
                 <p>
